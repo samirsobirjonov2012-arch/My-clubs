@@ -9,7 +9,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <style>
   :root{
     --void:#120B29;
@@ -298,11 +297,10 @@
   <section id="tab-login" class="active">
     <div class="hero">
       <p class="eyebrow">Xush kelibsiz</p>
-      <h2>Kirish / Ro'yxatdan o'tish</h2>
-      <p>Google hisobingiz yoki telefon raqamingiz orqali kiring.</p>
+      <h2>Ro'yxatdan o'tish</h2>
+      <p>Ism familiyangiz va telefon raqamingizni kiriting.</p>
     </div>
     <div id="loginContent"></div>
-    <div id="recaptcha-container"></div>
   </section>
 
   <section id="tab-tournaments">
@@ -319,7 +317,7 @@
     <div class="hero">
       <p class="eyebrow">Qatnashishni xohlaysizmi?</p>
       <h2>Ro'yxatdan o'tish</h2>
-      <p>Formani to'ldiring — tanlagan turniringizga ishtirokchi sifatida qo'shilasiz.</p>
+      <p>Formani to'ldiring — joriy turnirga ishtirokchi sifatida qo'shilasiz.</p>
     </div>
     <div class="card">
       <label for="regName">Ismingiz</label>
@@ -328,8 +326,6 @@
       <input id="regTeam" type="text" placeholder="Masalan: Real Madridalar">
       <label for="regContact">Telegram yoki telefon</label>
       <input id="regContact" type="text" placeholder="@username yoki +998...">
-      <label for="regTournament">Turnir</label>
-      <select id="regTournament"></select>
       <button class="btn" id="submitRegBtn">Ro'yxatdan o'tish</button>
     </div>
   </section>
@@ -397,83 +393,45 @@ const firebaseConfig = {
 };
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
-const auth = firebase.auth();
-const googleProvider = new firebase.auth.GoogleAuthProvider();
+// ---------- kirish: ism familiya + telefon (SMS kodsiz) ----------
+const USER_KEY = 'dlsUser';
 let currentUser = null;
-let recaptchaVerifier = null;
-let phoneConfirmationResult = null;
+try{ currentUser = JSON.parse(localStorage.getItem(USER_KEY)); }catch(e){}
 
-async function writeUserProfile(user){
-  try{
-    const ref = db.ref('dlsUsers/' + user.uid);
-    const snap = await ref.once('value');
-    const existing = snap.val();
-    await ref.set({
-      uid: user.uid,
-      name: user.displayName || (user.phoneNumber ? user.phoneNumber : 'Foydalanuvchi'),
-      email: user.email || '',
-      phone: user.phoneNumber || '',
-      photoURL: user.photoURL || '',
-      joinedAt: existing && existing.joinedAt ? existing.joinedAt : Date.now()
-    });
-  }catch(e){ console.error(e); }
-}
-
-async function signInWithGoogleDLS(){
-  try{ await auth.signInWithPopup(googleProvider); }
-  catch(e){ console.error(e); showToastLocal("Kirishda xatolik yuz berdi."); }
-}
-
-function setupRecaptcha(){
-  if(recaptchaVerifier) return;
-  recaptchaVerifier = new firebase.auth.RecaptchaVerifier('recaptcha-container', { size: 'invisible' });
-}
-
-async function sendPhoneCode(){
-  const phoneEl = document.getElementById('phoneInput');
-  const phone = phoneEl.value.trim();
-  if(!phone.startsWith('+')){
-    showToastLocal("Raqamni +998 bilan to'liq kiriting.");
+async function saveUser(){
+  const name = document.getElementById('loginName').value.trim();
+  const phone = document.getElementById('loginPhone').value.trim();
+  if(!name || phone.replace(/\D/g,'').length < 9){
+    alert("Ism familiya va telefon raqamingizni to'liq kiriting.");
     return;
   }
-  setupRecaptcha();
-  try{
-    phoneConfirmationResult = await auth.signInWithPhoneNumber(phone, recaptchaVerifier);
-    showToastLocal("Tasdiqlash kodi yuborildi!");
-    renderLogin(true);
-  }catch(e){
-    console.error(e);
-    showToastLocal("SMS yuborishda xatolik. Raqamni tekshiring.");
-  }
+  const user = { uid: (currentUser && currentUser.uid) || uid(), name, phone, joinedAt: Date.now() };
+  try{ await db.ref('dlsUsers/' + user.uid).set(user); }
+  catch(e){ showDbError(e); return; }
+  currentUser = user;
+  try{ localStorage.setItem(USER_KEY, JSON.stringify(user)); }catch(e){}
+  renderLogin();
+  prefillRegistrationForm();
 }
 
-async function confirmPhoneCode(){
-  const codeEl = document.getElementById('smsCodeInput');
-  const code = codeEl.value.trim();
-  if(!code || !phoneConfirmationResult) return;
-  try{
-    await phoneConfirmationResult.confirm(code);
-  }catch(e){
-    console.error(e);
-    showToastLocal("Kod noto'g'ri. Qayta urinib ko'ring.");
-  }
+function signOutDLS(){
+  currentUser = null;
+  try{ localStorage.removeItem(USER_KEY); }catch(e){}
+  document.getElementById('regName').value = '';
+  document.getElementById('regContact').value = '';
+  renderLogin();
 }
 
-async function signOutDLS(){
-  try{ await auth.signOut(); phoneConfirmationResult = null; renderLogin(); }catch(e){ console.error(e); }
-}
-
-function renderLogin(codeSent){
+function renderLogin(){
   const el = document.getElementById('loginContent');
   if(!el) return;
   if(currentUser){
     el.innerHTML = `
       <div class="auth-wrap" style="text-align:left;">
         <div class="profile-card">
-          <img class="profile-avatar" src="${esc(currentUser.photoURL||'')}" onerror="this.style.display='none'">
           <div>
-            <div class="profile-name">${esc(currentUser.displayName || currentUser.phoneNumber || 'Foydalanuvchi')}</div>
-            <div class="profile-sub">${esc(currentUser.email || currentUser.phoneNumber || '')}</div>
+            <div class="profile-name">${esc(currentUser.name)}</div>
+            <div class="profile-sub">${esc(currentUser.phone)}</div>
           </div>
         </div>
         <button class="btn btn-ghost" style="margin-top:14px;" onclick="signOutDLS()">Chiqish</button>
@@ -483,37 +441,29 @@ function renderLogin(codeSent){
     return;
   }
   el.innerHTML = `
-    <div class="auth-wrap">
-      <div class="brand-badge">🔐</div>
-      <button class="google-btn" onclick="signInWithGoogleDLS()">🔵 Google orqali kirish</button>
-      <div class="divider">yoki</div>
-      <label for="phoneInput">Telefon raqamingiz</label>
-      <input id="phoneInput" type="tel" placeholder="+998901234567">
-      <button class="btn btn-ghost" onclick="sendPhoneCode()">SMS kod yuborish</button>
-      ${codeSent ? `
-        <label for="smsCodeInput" style="margin-top:16px;">SMS orqali kelgan kod</label>
-        <input id="smsCodeInput" type="text" placeholder="123456">
-        <button class="btn" onclick="confirmPhoneCode()">Tasdiqlash</button>
-      ` : ''}
+    <div class="auth-wrap" style="text-align:left;">
+      <label for="loginName">Ism familiya</label>
+      <input id="loginName" type="text" placeholder="Ism Familiya">
+      <label for="loginPhone">Telefon raqamingiz</label>
+      <input id="loginPhone" type="tel" placeholder="+998901234567">
+      <button class="btn" onclick="saveUser()">Ro'yxatdan o'tish</button>
     </div>
   `;
 }
 
-auth.onAuthStateChanged(user => {
-  currentUser = user;
-  if(user) writeUserProfile(user);
-  renderLogin();
-  prefillRegistrationForm();
-});
+function showDbError(e){
+  console.error(e);
+  alert("Saqlanmadi. Firebase xatosi: " + (e.code || e.message || e));
+}
 
 async function writeTournament(t){
-  try{ await db.ref('dlsTournaments/' + t.id).set(t); }catch(e){ console.error(e); }
+  try{ await db.ref('dlsTournaments/' + t.id).set(t); return true; }catch(e){ showDbError(e); return false; }
 }
 async function removeTournament(id){
-  try{ await db.ref('dlsTournaments/' + id).remove(); }catch(e){ console.error(e); }
+  try{ await db.ref('dlsTournaments/' + id).remove(); }catch(e){ showDbError(e); }
 }
 async function writeRegistration(r){
-  try{ await db.ref('dlsRegistrations/' + r.id).set(r); }catch(e){ console.error(e); }
+  try{ await db.ref('dlsRegistrations/' + r.id).set(r); return true; }catch(e){ showDbError(e); return false; }
 }
 async function removeRegistration(id){
   try{ await db.ref('dlsRegistrations/' + id).remove(); }catch(e){ console.error(e); }
@@ -846,42 +796,42 @@ function renderTournaments(){
 }
 
 // ---------- registration ----------
-function populateTournamentSelect(){
-  const sel = document.getElementById('regTournament');
-  if(!sel) return;
-  const open = tournaments.filter(t=>t.status!=='done');
-  if(open.length === 0){
-    sel.innerHTML = `<option value="">Hozircha ochiq turnir yo'q</option>`;
-    return;
-  }
-  sel.innerHTML = open.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('');
+// Eng yangi "Ro'yxat ochiq" turnir, bo'lmasa eng yangi davom etayotgani
+function getCurrentTournament(){
+  const sorted = [...tournaments].sort((a,b)=> b.createdAt - a.createdAt);
+  return sorted.find(t=>t.status==='open') || sorted.find(t=>t.status!=='done');
 }
 function prefillRegistrationForm(){
   const nameEl = document.getElementById('regName');
   const contactEl = document.getElementById('regContact');
   if(!nameEl || !contactEl || !currentUser) return;
-  if(!nameEl.value) nameEl.value = currentUser.displayName || '';
-  if(!contactEl.value) contactEl.value = currentUser.phoneNumber || currentUser.email || '';
+  if(!nameEl.value) nameEl.value = currentUser.name;
+  if(!contactEl.value) contactEl.value = currentUser.phone;
 }
 
 async function submitRegistration(){
   const nameEl = document.getElementById('regName');
   const teamEl = document.getElementById('regTeam');
   const contactEl = document.getElementById('regContact');
-  const tournamentId = document.getElementById('regTournament').value;
   const name = nameEl.value.trim();
   const team = teamEl.value.trim();
   const contact = contactEl.value.trim();
-  if(!name || !team || !contact || !tournamentId){
+  if(!name || !team || !contact){
     alert("Iltimos, barcha maydonlarni to'ldiring.");
     return;
   }
-  const t = tournaments.find(x=>x.id===tournamentId);
-  await writeRegistration({
-    id: uid(), tournamentId, tournamentName: t ? t.name : '',
+  const t = getCurrentTournament();
+  if(!t){
+    alert("Hozircha ochiq turnir yo'q.");
+    return;
+  }
+  const ok = await writeRegistration({
+    id: uid(), tournamentId: t.id, tournamentName: t.name,
     name, team, contact, createdAt: Date.now()
   });
+  if(!ok) return;
   nameEl.value=''; teamEl.value=''; contactEl.value='';
+  prefillRegistrationForm();
   alert("Ro'yxatdan muvaffaqiyatli o'tdingiz!");
 }
 
@@ -1087,12 +1037,14 @@ function tryLogin(){
 async function addTournament(){
   const nameEl = document.getElementById('tName');
   const name = nameEl.value.trim();
-  if(!name) return;
+  if(!name){ alert("Turnir nomini kiriting."); return; }
   const desc = document.getElementById('tDesc').value.trim();
   const date = document.getElementById('tDate').value.trim();
   const prize = document.getElementById('tPrize').value.trim();
   const status = document.getElementById('tStatus').value;
-  await writeTournament({ id: uid(), name, desc, date, prize, status, createdAt: Date.now() });
+  const ok = await writeTournament({ id: uid(), name, desc, date, prize, status, createdAt: Date.now() });
+  if(!ok) return;
+  alert("Turnir qo'shildi!");
   nameEl.value=''; document.getElementById('tDesc').value='';
   document.getElementById('tDate').value=''; document.getElementById('tPrize').value='';
 }
@@ -1100,7 +1052,6 @@ async function addTournament(){
 // ---------- init ----------
 function refreshAll(){
   renderTournaments();
-  populateTournamentSelect();
   renderParticipants();
   if(isAdmin) renderManageLists();
 }
@@ -1109,7 +1060,7 @@ db.ref('dlsTournaments').on('value', snap => {
   const val = snap.val();
   tournaments = val ? Object.keys(val).map(k => val[k]) : [];
   refreshAll();
-});
+}, showDbError);
 
 db.ref('dlsRegistrations').on('value', snap => {
   const val = snap.val();
@@ -1133,6 +1084,8 @@ db.ref('liveSubmissions').on('value', snap => {
 document.getElementById('submitRegBtn').addEventListener('click', submitRegistration);
 
 renderAdmin();
+renderLogin();
+prefillRegistrationForm();
 </script>
 </body>
 </html>
